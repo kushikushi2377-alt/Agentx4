@@ -1,0 +1,18 @@
+John Doe
+john@gmail.com
+9876543210
+
+Education
+B.Tech in Computer Science, MVJ College, 2025
+
+Skills
+Python, Java, SQL
+
+Experience
+Software Intern at ABC Technologies, 2025
+
+Projects
+Student Management System using Python
+
+Certifications
+Python Programming Certificate
