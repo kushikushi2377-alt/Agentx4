@@ -1,4 +1,7 @@
 import re
+from pathlib import Path
+from pypdf import PdfReader
+from docx import Document
 
 
 def empty_candidate(candidate_id):
@@ -15,64 +18,137 @@ def empty_candidate(candidate_id):
         "projects": [],
         "missing_info": []
     }
-
-
 def parse_resume_text(text, candidate_id):
     candidate = empty_candidate(candidate_id)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
 
-    if not text or not text.strip():
-        candidate["missing_info"].append("Resume text is empty")
+    if not lines:
+        candidate["missing_info"] = [
+            "Name", "Email", "Phone", "Education", "Skills", "Experience"
+        ]
         return candidate
 
     # Extract name
-    first_line = text.strip().splitlines()[0].strip()
-
-    if len(first_line.split()) >= 2 and re.fullmatch(r"[A-Za-z ]+", first_line):
+    first_line = lines[0]
+    if len(first_line.split()) >= 2 and first_line.replace(" ", "").isalpha():
         candidate["name"] = first_line
-    else:
-        candidate["missing_info"].append("Name")
+
+    # Extract email
+    email = re.search(r'[\w.+-]+@[\w.-]+\.\w+', text)
+    if email:
+        candidate["email"] = email.group()
+
+    # Extract phone
+    phone = re.search(r'\b[6-9]\d{9}\b', text)
+    if phone:
+        candidate["phone"] = phone.group()
 
     # Extract skills
     known_skills = [
-        "Python", "Java", "C", "C++", "SQL",
-        "Machine Learning", "Deep Learning",
-        "Data Analysis", "Excel", "Power BI",
-        "Tableau", "HTML", "CSS", "JavaScript",
-        "React", "FastAPI", "TensorFlow",
+        "Python", "Java", "C", "C++", "SQL", "HTML", "CSS",
+        "JavaScript", "React", "Machine Learning", "Deep Learning",
+        "Data Analysis", "Excel", "Power BI", "Tableau",
         "Communication", "Leadership"
     ]
 
     for skill in known_skills:
-        if re.search(r"\b" + re.escape(skill) + r"\b", text, re.IGNORECASE):
+        if re.search(r'\b' + re.escape(skill) + r'\b', text, re.I):
             candidate["skills"].append(skill)
 
-    # Extract email
-    email = re.search(r'[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}', text)
+    # Extract information under section headings
+    sections = {
+        "education": r"education|academic background|qualification",
+        "experience": r"experience|work experience|employment history",
+        "certifications": r"certifications|certificates",
+        "projects": r"projects|academic projects"
+    }
 
-    if email:
-        candidate["email"] = email.group()
-    else:
-        candidate["missing_info"].append("Email")
+    current_section = None
 
-    # Extract phone
-    phone = re.search(r'(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)', text)
+    for line in lines:
+        heading = line.lower().strip(": ")
 
-    if phone:
-        candidate["phone"] = phone.group()
-    else:
-        candidate["missing_info"].append("Phone")
+        matched_section = None
+        for section, pattern in sections.items():
+            if re.fullmatch(pattern, heading):
+                matched_section = section
+                break
 
-    # Detect missing information
-    if not candidate["skills"]:
-        candidate["missing_info"].append("Skills")
+        if matched_section:
+            current_section = matched_section
+            continue
 
-    if not candidate["education"]:
-        candidate["missing_info"].append("Education")
+        if current_section:
+            candidate[current_section].append(line)
 
-    if not candidate["experience"]:
-        candidate["missing_info"].append("Experience")
+    # Estimate years of experience when explicitly mentioned
+    years = re.search(r'(\d+(?:\.\d+)?)\s*\+?\s*years?', text, re.I)
+    if years:
+        candidate["years_of_experience"] = float(years.group(1))
+
+    # Identify missing information
+    missing = []
+
+    for field in ["name", "email", "phone"]:
+        if not candidate[field]:
+            missing.append(field.capitalize())
+
+    for field in ["education", "skills", "experience"]:
+        if not candidate[field]:
+            missing.append(field.capitalize())
+
+    candidate["missing_info"] = missing
 
     return candidate
+
+
+
+def extract_resume_text(file_path):
+    path = Path(file_path)
+    extension = path.suffix.lower()
+
+    if extension == ".pdf":
+        reader = PdfReader(str(path))
+        return "\n".join(
+            page.extract_text() or ""
+            for page in reader.pages
+        )
+
+    elif extension == ".docx":
+        document = Document(str(path))
+        return "\n".join(
+            paragraph.text
+            for paragraph in document.paragraphs
+        )
+
+    elif extension == ".txt":
+        return path.read_text(encoding="utf-8")
+
+    else:
+        raise ValueError(f"Unsupported resume format: {extension}")
+
+
+def parse_resume_file(file_path, candidate_id):
+    try:
+        text = extract_resume_text(file_path)
+        return parse_resume_text(text, candidate_id)
+
+    except Exception as error:
+        candidate = empty_candidate(candidate_id)
+        candidate["missing_info"].append(
+            f"Resume could not be read: {type(error).__name__}"
+        )
+        return candidate
+
+
+def parse_resume_files(file_paths):
+    candidates = []
+
+    for i, file_path in enumerate(file_paths, start=1):
+        candidate_id = f"C{i:03d}"
+        candidates.append(parse_resume_file(file_path, candidate_id))
+
+    return candidates
 
 
 def parse_resumes(resume_texts):
@@ -80,7 +156,6 @@ def parse_resumes(resume_texts):
 
     for i, text in enumerate(resume_texts, start=1):
         candidate_id = f"C{i:03d}"
-        candidate = parse_resume_text(text, candidate_id)
-        candidates.append(candidate)
+        candidates.append(parse_resume_text(text, candidate_id))
 
     return candidates
